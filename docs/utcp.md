@@ -68,11 +68,11 @@ The keys of a manual entry:
 | `url` | the URL of the manual |
 | `http_method` | `"GET"` |
 
-Each other call template type, such as `cli`, needs its own UTCP plugin package, such as `utcp-cli`.
+The `utcp-http` package also handles the types `sse` and `streamable_http`. Other types need their own UTCP plugin package. For example, `cli` needs `utcp-cli`.
 
 ## Tool names
 
-The name that the UTCP client gives a tool starts with the manual name and a dot. A function-calling provider refuses a dot, so the model sees `_` in its place: `ovos_translate.translate` becomes `ovos_translate_translate`. The server still gets the call under the UTCP name. See [Tool names](architecture.md#tool-names) for the full rule.
+The name that the UTCP client gives a tool starts with the manual name and a dot. In the manual name, the client replaces each character that is not a letter, a digit or `_` with `_`. A function-calling provider refuses a dot, so the model sees `_` in its place: `ovos_translate.translate` becomes `ovos_translate_translate`. The toolbox still calls the UTCP client with the UTCP name, and the client makes the call that the manual describes for that tool. See [Tool names](architecture.md#tool-names) for the full rule.
 
 ## Config errors
 
@@ -94,7 +94,9 @@ Two failures affect one manual only. The toolbox writes an error that names the 
 | the client refuses the entry | `manual_call_templates[0] ('bad-method') skipped: http_method: Input should be 'GET', 'POST', 'PUT', 'DELETE' or 'PATCH'.` |
 | the client cannot load the manual, for example on a 401 answer | `manual 'locked' loaded no tools:` and the reason |
 
-When the client raises an error for the registration as a whole, no manual loads. A variable that is not set is one such case. The warning then holds the error text of the client.
+When the client raises an error for the registration as a whole, no manual loads. A `${VAR}` variable that is not set is one such case. The warning then holds the error text of the client.
+
+The client reads a variable under the manual name, `_` and the variable name. It takes the manual name as [Tool names](#tool-names) describes it, and it doubles each `_` in that name. So `${API_KEY}` in the manual `my_api` reads `my__api_API_KEY`.
 
 ## Results
 

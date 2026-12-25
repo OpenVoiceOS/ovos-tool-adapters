@@ -11,7 +11,7 @@ Both toolboxes treat a remote tool in the same way. This page says what the mode
 
 ## Tool names
 
-A function-calling provider accepts only letters, digits, `_` and `-` in a tool name. The toolbox replaces each other character with `_`, and cuts a name to 64 characters. The server gets the call under the original name.
+A function-calling provider accepts only letters, digits, `_` and `-` in a tool name. The toolbox replaces each other character with `_`, and cuts a name to 64 characters. The toolbox makes the call under the original name.
 
 Two tools can then get the same name. The toolbox keeps the one whose original name sorts first, and writes an error that names both.
 
@@ -20,7 +20,8 @@ Two tools can then get the same name. The toolbox keeps the one whose original n
 The model gets the argument schema as the server declares it. Before a call, the toolbox checks:
 
 - the required fields,
-- the types, `enum` values included,
+- the types,
+- the `enum` values, when each value in the list is a string, a number or a boolean,
 - nested objects and arrays,
 - `anyOf`, `oneOf` and local `$ref` references.
 
@@ -46,7 +47,7 @@ See the [MCP results](mcp.md#results) and the [UTCP results](utcp.md#results) fo
 
 ## Connection lifetime
 
-Each toolbox runs an asyncio event loop in its own thread. The MCP session and the UTCP client live on that loop between calls, so a call does not connect again.
+Each toolbox runs an asyncio event loop in its own thread. The MCP session and the UTCP client live on that loop between calls. So an MCP call uses the open session, and a UTCP call does not load the manuals again. For an HTTP tool, the UTCP client opens a session for each call.
 
 A toolbox reads the tool list when a program builds it. It reads the list again when a caller asks for a name that is not in the list, or calls `refresh_tools()`. A tool discovery request on the bus calls `refresh_tools()`.
 

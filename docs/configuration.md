@@ -68,7 +68,7 @@ When you list both toolboxes, put `ovos-utcp-toolbox` first. The loop asks each 
 }
 ```
 
-The server offers the tools to the model when a handler of the persona supports tool calls, as `ovos-chat-openai-plugin` does. An installed toolbox that has no section gets the whole persona as its config, and it loads no tools.
+On its OpenAI chat endpoint, `/openai/v1/chat/completions`, the server offers the tools to the model when a handler of the persona supports tool calls, as `ovos-chat-openai-plugin` does. An installed toolbox that has no section gets the whole persona as its config, and it loads no tools.
 
 ## Check that the toolboxes are installed
 
@@ -80,15 +80,18 @@ The list holds `ovos-mcp-toolbox` and `ovos-utcp-toolbox`.
 
 ## When a toolbox has no tools
 
-A toolbox that cannot connect does not stop the agent. It has an empty tool list and writes one message to the log:
+A toolbox that cannot connect does not stop the agent. It has an empty tool list and writes to the log:
 
 | Log message starts with | Level | Cause |
 |---|---|---|
 | `MCPToolBox: mcp package is required` | warning | the `mcp` extra is not installed |
 | `MCPToolBox: failed to connect to MCP server` | warning | a missing key, an unknown transport, or no answer from the server |
 | `UTCPToolBox: utcp package is required` | warning | the `utcp` extra is not installed |
-| `UTCPToolBox: failed to connect to UTCP server` | warning | the client failed to load the manuals, or the load passed `timeout` |
+| `UTCPToolBox: manual '` | error | the client cannot load that manual, for example because its server does not answer |
+| `UTCPToolBox: failed to connect to UTCP server` | warning | the client raised an error for all the manuals, for example for a variable that is not set, or the load passed `timeout` |
 | `UTCPToolBox: 'utcp_config` or `UTCPToolBox: manual_call_templates` | error | see [Config errors](utcp.md#config-errors) |
+
+With the `utcp` extra installed, an `ovos-utcp-toolbox` with no `manual_call_templates` writes no message. Check that its section is at the level that the program reads (see [In an agentic loop](#in-an-agentic-loop) and [In the persona server](#in-the-persona-server)).
 
 ---
 [Home](index.md) · [Next →](mcp.md)
