@@ -103,10 +103,10 @@ The client reads a variable under the manual name, `_` and the variable name. It
 | Answer of the tool | `content` | `is_error` |
 |---|---|---|
 | a text | the text | `false` |
-| an object | its `text` value, else its `content` value, else the whole object as text | its `is_error` value |
+| an object | its `text` value, else its `content` value, else the whole object as text. It skips a value that is empty, `0`, `false` or `null`. | its `is_error` value |
 | any other value | the value as text | `false` |
 
-`raw` holds one entry with the answer. The call fails when the `text` or `content` value of an object is not a text.
+`raw` holds one entry with the answer. The call fails when the value that the toolbox takes from `text` or `content` is not a text.
 
 ---
 [← Prev](mcp.md) · [Home](index.md) · [Next →](architecture.md)
