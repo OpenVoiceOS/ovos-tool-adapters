@@ -1,103 +1,70 @@
-# Architecture
+# Tool calls
+<!-- agent-hint
+covers: tool names, argument checks, the result model and the connection lifetime of both toolboxes
+source: ovos_tool_adapters/_schema.py, ovos_tool_adapters/_async_runner.py, ovos_tool_adapters/mcp.py, ovos_tool_adapters/utcp.py
+generated: no
+verify: python3 docs/check_examples.py
+see: mcp.md, utcp.md
+-->
 
-## The sync/async problem
+Both toolboxes treat a remote tool in the same way. This page says what the model sees, what the toolbox sends and when it connects.
 
-`ToolBox.discover_tools()` and `ToolBox.call_tool()` are **synchronous**. The OVOS agentic loop calls them from normal sync code. MCP's `ClientSession` and UTCP's `UtcpClient` are **async-only** and require a running event loop.
+## Tool names
 
-The naive solution, `asyncio.run(coro)` per call, destroys the loop after each call and closes the underlying transport. MCP's `ClientSession` would then need to reconnect on every `call_tool`, which is expensive and breaks server-side state.
+A function-calling provider accepts only letters, digits, `_` and `-` in a tool name. The toolbox replaces each other character with `_`, and cuts a name to 64 characters. The server gets the call under the original name.
 
-## `_AsyncRunner` (`ovos_tool_adapters/_async_runner.py`)
+Two tools can then get the same name. The toolbox keeps the one whose original name sorts first, and writes an error that names both.
 
-```
-┌─────────────────────────────────┐
-│  Main thread (sync OVOS loop)   │
-│                                 │
-│  runner.run(coro, timeout=30)   │──── asyncio.run_coroutine_threadsafe ──→ ┐
-│  blocks on future.result()      │ ←── future resolves ────────────────────  │
-└─────────────────────────────────┘                                           │
-                                                                              ▼
-                                           ┌──────────────────────────────────┐
-                                           │  Daemon thread                   │
-                                           │  asyncio event loop (run_forever) │
-                                           │  MCP/UTCP session lives here     │
-                                           └──────────────────────────────────┘
-```
+## Argument checks
 
-One `_AsyncRunner` per toolbox instance. The loop runs forever in a daemon thread. `run(coro)` submits via `run_coroutine_threadsafe` and blocks with `.result(timeout)`. The MCP `ClientSession` and transport context managers live inside the loop thread and are never torn down between calls.
+The model gets the argument schema as the server declares it. Before a call, the toolbox checks:
 
-Key methods in `_async_runner.py`:
-- `__init__` (line 17): starts the daemon thread and calls `loop.run_forever()`.
-- `run(coro, timeout)` (line 37): submits the coroutine and blocks.
-- `close()` (line 51): calls `loop.stop()` then `thread.join()`.
+- the required fields,
+- the types, `enum` values included,
+- nested objects and arrays,
+- `anyOf`, `oneOf` and local `$ref` references.
 
-## Schema bridge (`ovos_tool_adapters/_schema.py`)
+It does not check other JSON Schema keywords, such as `minimum` or `pattern`.
 
-MCP and UTCP servers describe tool inputs as JSON Schema. OVOS `ToolBox` expects a Pydantic `ToolArguments` subclass. `_schema_to_pydantic` (`_schema.py:158`) builds that class at runtime with Pydantic's `create_model`:
+The toolbox drops an argument that the schema does not list at the top level. This also applies to a tool whose schema allows more arguments. A nested object with listed properties keeps the extra keys. It refuses them when its schema sets `additionalProperties: false`.
 
-```
-MCP Tool.inputSchema or UTCP Tool.inputs (JSON Schema)
-  ↓ _schema_to_pydantic("fetch_args", schema)
-  ↓ "string"→str, "integer"→int, "boolean"→bool, "enum"→Literal
-  ↓ an object with properties → a nested model, an array → List[item type]
-  ↓ local $ref and anyOf/oneOf with null → the referenced type, Optional
-  ↓ required fields → Field(...), optional → Field(None)
-  → dynamic Pydantic class: fetch_args(ToolArguments)
-```
+The toolbox does not send an argument that the caller leaves out, so the server applies its default. It sends a `null` only where the schema of the field allows `null`.
 
-The class validates every call the way the server does, nested objects included. A nested object keeps keys the schema does not list, unless the schema sets `additionalProperties: false`. Pydantic cannot make a field with some names, such as `_id` or `model_dump`. A nested object that has one is validated as a plain object, and the server still checks its fields.
+A nested object with a property name such as `_id` goes to the server as a plain object, with no check of its fields. When the toolbox cannot build the schema of a tool, it skips that tool, writes an error and loads the others.
 
-If the schema of one tool cannot be built at all, for example a top-level `_id` or a nesting too deep to follow, the toolbox logs an ERROR that names the tool and the reason, skips that tool, and loads the others.
+## Results
 
-A call sends the arguments the caller gave, at every level of nesting. An argument the caller left out is not sent, so the server applies its own default. A `null` is sent only where the field's schema allows `null`: a `null` type, `nullable`, a `null` enum value, a `null` branch of `anyOf` or `oneOf`, or no type at all. Where the schema does not allow it, the `null` is left out, the same as an argument the caller did not give.
+Each call returns an `AdapterToolOutput`:
 
-`.model_json_schema()` on the class returns the server's own JSON Schema, unchanged. `tool_json_list` (`agent_tools.py:311`) reads it, so the LLM sees each nested field, enum and description exactly as the server declared them.
+| Field | Type | Default | Holds |
+|---|---|---|---|
+| `content` | `str` | `""` | the text of the answer |
+| `is_error` | `bool` | `False` | `True` when the server reports an error |
+| `raw` | `List[Dict[str, Any]]` | `[]` | the parts of the answer |
 
-## `AdapterToolOutput` (`_schema.py:206`)
+See the [MCP results](mcp.md#results) and the [UTCP results](utcp.md#results) for the values.
 
-Both adapters return this shared output type:
+## Connection lifetime
 
-| Field | Source |
-|---|---|
-| `content` | All MCP `"text"` blocks joined, or the UTCP `text`/`content` field |
-| `is_error` | MCP `CallToolResult.isError`, or the UTCP `is_error` key |
-| `raw` | Original content blocks preserved for downstream inspection |
+Each toolbox runs an asyncio event loop in its own thread. The MCP session and the UTCP client live on that loop between calls, so a call does not connect again.
 
-## MCPToolBox lifecycle (`mcp.py`)
+A toolbox reads the tool list when a program builds it. It reads the list again when a caller asks for a name that is not in the list, or calls `refresh_tools()`. A tool discovery request on the bus calls `refresh_tools()`.
 
-```
-__init__()
-  self.config, self._timeout, self._runner = ...
-  super().__init__()                    # triggers discover_tools()
+- `ovos-mcp-toolbox` opens another connection each time it reads the list again. It does not close the earlier connection at that time. With `stdio`, that starts one more server process.
+- `ovos-utcp-toolbox` loads the manuals on a second client, then closes the earlier client. A tool call during that time uses the earlier client.
 
-discover_tools()                        # line 160
-  _runner.run(_connect_and_list())      # blocks
-    → opens transport CM
-    → creates ClientSession
-    → initialize()
-    → list_tools()
-    → stores session + CMs as instance attrs
-  for each tool:
-    args_model = _schema_to_pydantic(...)
-    AgentTool(tool_call=_call_mcp_tool(name, ...))
+Call `close()` when you are done with a toolbox.
 
-call_tool("fetch", {"url":"..."})       # inherited from ToolBox
-  → validate_input → fetch_args(url="...")
-  → _call_mcp_tool("fetch", args)       # line 134
-      _runner.run(session.call_tool(...))
-      → AdapterToolOutput
+## From Python
 
-close()                                 # line 200
-  _runner.run(_close_async())
-  _runner.close()
+Both classes take the same arguments:
+
+```python
+MCPToolBox(config=None, bus=None, toolbox_id="ovos-mcp-toolbox")
+UTCPToolBox(config=None, bus=None, toolbox_id="ovos-utcp-toolbox")
 ```
 
-## UTCPToolBox lifecycle (`utcp.py`)
-
-Mirrors MCPToolBox. The main difference is the manual registration. The toolbox validates each template in `manual_call_templates` and skips one that the UTCP client rejects. It creates a `UtcpClient` without the templates, then registers the valid ones with `client.register_manuals()`, so it can log each failed manual with its reason. Tools come from the client's tool repository (`client.config.tool_repository.get_tools()`), and each tool's JSON Schema comes from `Tool.inputs`. `close()` closes the UTCP client before it stops the runner, except at interpreter shutdown, where the runner loop can no longer run the close. A new discovery registers the manuals on a new client first. Only then does it replace the previous client and close it, so tool calls made during the discovery keep working.
-
-## OPM integration
-
-Both classes are registered as entry points under `opm.agents.toolbox` (`pyproject.toml:24`). OPM instantiates them with `MyToolBox(config={...})`, with no bus argument at construction. `bind(bus)` is called separately if the toolbox needs messagebus access.
+Import them from `ovos_tool_adapters.mcp` and `ovos_tool_adapters.utcp`. Give each instance its own `toolbox_id` to use several servers at the same time. The other members, such as `call_tool`, `tool_json_list` and `bind`, come from the `ToolBox` class of `ovos-plugin-manager`.
 
 ---
-[← Configuration](configuration.md) · [Home](index.md) · [Maintainers Guide →](MAINTAINERS_GUIDE.md)
+[← Prev](utcp.md) · [Home](index.md)
